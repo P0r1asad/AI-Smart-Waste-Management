@@ -36,7 +36,7 @@ for i in range(NUM_BINS):
         timestamp = start_time + timedelta(hours=h)
         hour = timestamp.hour
         
-        # Higher waste generation during daytime
+        # Day vs night waste generation
         if 8 <= hour <= 20:
             increment = np.random.uniform(1.5, 4.0)
         else:
@@ -44,7 +44,7 @@ for i in range(NUM_BINS):
         
         fill += increment
         
-        # Reset if overflow (simulate collection event)
+        # Simulate bin emptying
         if fill >= 95:
             fill = np.random.uniform(3, 8)
         
@@ -69,7 +69,7 @@ df = pd.DataFrame(bins, columns=[
 ])
 
 # ------------------------------------------
-# SAVE SIMULATED DATASET
+# SAVE DATA
 # ------------------------------------------
 
 if not os.path.exists("data"):
@@ -87,14 +87,13 @@ df = df.sort_values(["bin_id", "timestamp"])
 df["hour"] = df["timestamp"].dt.hour
 df["day_of_week"] = df["timestamp"].dt.dayofweek
 
-# Lag features
 df["lag_1"] = df.groupby("bin_id")["fill_level"].shift(1)
 df["lag_2"] = df.groupby("bin_id")["fill_level"].shift(2)
 
 df = df.dropna()
 
 # ------------------------------------------
-# 3. TRAIN / TEST SPLIT (Time-based)
+# 3. TRAIN TEST SPLIT
 # ------------------------------------------
 
 train_cutoff = start_time + timedelta(days=25)
@@ -112,7 +111,7 @@ X_test = test_df[features]
 y_test = test_df[target]
 
 # ------------------------------------------
-# 4. TRAIN XGBOOST MODEL
+# 4. MODEL TRAINING
 # ------------------------------------------
 
 model = XGBRegressor(
@@ -149,3 +148,34 @@ if not os.path.exists("models"):
 joblib.dump(model, "models/fill_forecast_model.pkl")
 
 print("\nModel saved as models/fill_forecast_model.pkl")
+
+# ------------------------------------------
+# 7. PREDICTION FUNCTION (FOR PIPELINE)
+# ------------------------------------------
+
+loaded_model = joblib.load("models/fill_forecast_model.pkl")
+
+def predict_fill(data):
+    """
+    Input: raw sensor row
+    Output: predicted fill level
+    """
+
+    data = data.copy()
+
+    # Convert timestamp
+    data["timestamp"] = pd.to_datetime(data["timestamp"])
+
+    # Create features
+    data["hour"] = data["timestamp"].dt.hour
+    data["day_of_week"] = data["timestamp"].dt.dayofweek
+
+    # Approximate lag values (practical approach)
+    data["lag_1"] = data["fill_level"]
+    data["lag_2"] = data["fill_level"]
+
+    features = ["lag_1", "lag_2", "hour", "day_of_week", "gas_level"]
+
+    pred = loaded_model.predict(data[features])
+
+    return float(pred[0])
